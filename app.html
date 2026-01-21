@@ -1,0 +1,77 @@
+<!DOCTYPE html>
+<html>
+	<head>
+		<meta charset="utf-8" />
+		<style>
+			body {
+				font-family: system-ui, sans-serif;
+				padding: 1rem;
+			}
+			#error-box {
+				background: #f8d7da;
+				color: #721c24;
+				padding: 1rem;
+				border-radius: 4px;
+				margin: 1rem 0;
+				display: none;
+				font-family: monospace;
+				white-space: pre-wrap;
+			}
+			#nested-frame {
+				width: 100%;
+				height: 100px;
+				border: 1px solid #ccc;
+			}
+		</style>
+		<script type="module">
+			// Global error handler to catch VS Code's addEventListener patch error
+			window.onerror = function(message, source, lineno, colno, error) {
+				const box = document.getElementById('error-box');
+				box.style.display = 'block';
+				box.textContent += `${error?.name || 'Error'}: ${message}\n`;
+				if (source) box.textContent += `Source: ${source}:${lineno}:${colno}\n`;
+			};
+
+			// MCP App initialization
+			let nextId = 1;
+			function sendRequest(method, params) {
+				const id = nextId++;
+				window.parent.postMessage({ jsonrpc: '2.0', id, method, params }, '*');
+				return new Promise((resolve, reject) => {
+					function listener(event) {
+						if (event.data?.id === id) {
+							window.removeEventListener('message', listener);
+							if (event.data?.result) resolve(event.data.result);
+							else if (event.data?.error) reject(new Error(event.data.error.message));
+						}
+					}
+					window.addEventListener('message', listener);
+				});
+			}
+
+			await sendRequest('ui/initialize', {
+				appInfo: { name: 'bug-repro', version: '1.0.0' },
+				appCapabilities: {},
+				protocolVersion: '2025-06-18',
+			});
+			window.parent.postMessage({ jsonrpc: '2.0', method: 'ui/notifications/initialized', params: {} }, '*');
+
+			// This addEventListener is key - VS Code patches it and tries to read event.source.origin
+			// which throws SecurityError for cross-origin messages
+			window.addEventListener('message', (event) => {
+				if (event.data?.type === 'ping') {
+					console.log('Received ping from nested iframe');
+				}
+			});
+
+			// Load nested iframe - when it posts a message, VS Code's patch throws SecurityError
+			document.getElementById('nested-frame').src = 'http://localhost:3000/nested.html';
+		</script>
+	</head>
+	<body>
+		<h1>Cross-Origin postMessage Bug</h1>
+		<p>Click the button in the nested iframe. VS Code's <code>addEventListener</code> patch throws <code>SecurityError</code> when trying to read <code>event.source.origin</code> from a cross-origin source.</p>
+		<div id="error-box"></div>
+		<iframe id="nested-frame" sandbox="allow-scripts allow-same-origin"></iframe>
+	</body>
+</html>
